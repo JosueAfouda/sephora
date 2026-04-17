@@ -62,17 +62,44 @@ Nous manipulons une entité : le **Produit**.
 | **PUT** | `/products/{id}` | Modifier un produit | 200 OK |
 | **DELETE** | `/products/{id}` | Supprimer un produit | 204 No Content |
 
+
 ---
 
-## 5. 🧑‍💻 Structure du Projet
+## 📖 EXPLICATION DU CODE LIGNE PAR LIGNE (Version 1 : Mémoire)
 
-Le projet est divisé en deux fichiers principaux pour plus de clarté :
+Cette partie est cruciale pour ta soutenance. Elle t'aide à expliquer précisément ce que chaque ligne de ton code fait.
 
-### 🔹 models.py (Les Schémas)
-Utilise **Pydantic** pour définir la structure des données et les types (str, float, int).
+### 🔹 Fichier : models.py
+C'est ici que l'on définit la **forme** de nos données.
 
-### 🔹 main.py (L'Application)
-Contient les "routes" et la logique de manipulation des données. Nous utilisons une liste `db_products` pour simuler une base de données en mémoire.
+*   `from pydantic import BaseModel` : On importe `BaseModel`. C'est l'outil qui permet de vérifier que les données envoyées à l'API respectent bien un certain format (ex: le prix doit être un chiffre).
+*   `class ProductCreate(BaseModel):` : On crée une classe pour les produits que l'on reçoit de l'utilisateur.
+    *   `name: str`, `brand: str`, `category: str` : On précise que ce sont des chaînes de caractères.
+    *   `price: float` : C'est un nombre décimal (nombre à virgule).
+    *   `in_stock: bool = True` : C'est un booléen (vrai/faux). Sa valeur par défaut est `True`.
+*   `class Product(ProductCreate):` : Cette classe **hérite** de la précédente. Elle contient tout ce qu'il y a dans `ProductCreate`, plus un identifiant unique.
+    *   `id: int` : C'est un entier (ex: 1, 2, 3). L'utilisateur ne choisit pas l'ID, c'est l'API qui le génère.
+
+---
+
+### 🔹 Fichier : main.py
+C'est le "chef d'orchestre" de l'application.
+
+*   `app = FastAPI(...)` : On crée l'objet principal de l'application. C'est lui qui recevra toutes les requêtes.
+*   `db_products = [...]` : C'est notre "base de données" temporaire. C'est une simple liste de dictionnaires Python.
+*   `@app.get("/products", ...)` : C'est un **décorateur**. Il dit à FastAPI : "Si quelqu'un fait une requête GET sur l'URL /products, exécute la fonction juste en-dessous".
+    *   `response_model=List[Product]` : On dit à FastAPI que cette fonction doit renvoyer une liste de produits respectant le modèle défini dans `models.py`.
+    *   `status_code=status.HTTP_200_OK` : On précise le code de réussite standard (200).
+*   `def get_product(product_id: int):` : Cette fonction prend un paramètre dans l'URL (l'ID du produit).
+    *   `product = next((p for p in db_products if p["id"] == product_id), None)` : C'est une manière rapide en Python de chercher dans la liste le dictionnaire qui a le bon ID.
+    *   `if not product: raise HTTPException(...)` : Si on ne trouve rien, on renvoie une erreur **404**. C'est très important pour informer l'utilisateur.
+*   `def create_product(product_data: ProductCreate):` : Cette fonction reçoit les données du nouveau produit.
+    *   `new_id = max(...) + 1` : On cherche le plus grand ID actuel pour donner le suivant au nouveau produit.
+    *   `product_data.model_dump()` : On transforme l'objet Pydantic reçu en un simple dictionnaire Python pour pouvoir le ranger dans notre liste.
+    *   `db_products.append(new_product)` : On ajoute le produit à la liste.
+*   `def delete_product(product_id: int):` :
+    *   `global db_products` : On précise qu'on veut modifier la liste qui est définie en dehors de la fonction.
+    *   `db_products = [p for p in db_products if p["id"] != product_id]` : On crée une nouvelle liste qui contient tous les produits **sauf** celui qu'on veut supprimer. C'est une technique courante en Python.
 
 ---
 
