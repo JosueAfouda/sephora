@@ -1,21 +1,60 @@
+import asyncio
 from fastapi import FastAPI, HTTPException, status, Depends
 from sqlalchemy.orm import Session
 from typing import List
 
 import models
 from database import engine, get_db
+import resilience # Import de notre nouveau module
 
 # Création des tables dans la base de données au démarrage
 models.Base.metadata.create_all(bind=engine)
 
 app = FastAPI(
-    title="Sephora API (v2 avec SQLite)",
-    description="Gestion d'inventaire avec persistance des données"
+    title="Sephora API (v3 Resilience)",
+    description="Gestion d'inventaire avec mécanismes de résilience (Retry, Timeout, Fallback)"
 )
+
+# --- SERVICES RÉSILIENTS ---
+
+@resilience.retry_async(max_retries=3, delay=1.0)
+async def get_loyalty_with_retry(user_id: int):
+    """Appelle le service externe avec un mécanisme de Retry."""
+    return await resilience.call_external_loyalty_service(user_id)
+
+async def get_loyalty_with_timeout_and_fallback(user_id: int):
+    """
+    Appelle le service avec un Timeout strict et une solution de repli (Fallback).
+    """
+    try:
+        # TIMEOUT : On n'attend pas plus de 2 secondes
+        return await asyncio.wait_for(
+            get_loyalty_with_retry(user_id), 
+            timeout=2.0
+        )
+    except asyncio.TimeoutError:
+        print("🛑 TIMEOUT : Le service est trop lent.")
+        # FALLBACK : On renvoie une valeur par défaut au lieu d'une erreur
+        return {"user_id": user_id, "points": 0, "status": "fallback_timeout"}
+    except Exception as e:
+        print(f"🛑 ERREUR CRITIQUE : {e}")
+        # FALLBACK : En cas d'échec total après réessais
+        return {"user_id": user_id, "points": 0, "status": "fallback_error"}
+
+# --- ROUTES ---
 
 @app.get("/", tags=["Accueil"])
 def read_root():
-    return {"message": "Bienvenue sur l'API Sephora avec Database !"}
+    return {"message": "Bienvenue sur l'API Sephora Résiliente !"}
+
+@app.get("/loyalty/{user_id}", tags=["Résilience"])
+async def check_loyalty(user_id: int):
+    """
+    Endpoint de démonstration : Récupère les points de fidélité
+    en utilisant Timeout, Retry et Fallback.
+    """
+    data = await get_loyalty_with_timeout_and_fallback(user_id)
+    return data
 
 # --- RÉCUPÉRER TOUS LES PRODUITS ---
 @app.get("/products", response_model=List[models.Product], tags=["Catalogue"])
