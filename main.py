@@ -7,6 +7,9 @@ import models
 from database import engine, get_db
 import resilience # Import de notre nouveau module
 
+import random
+from fastapi import HTTPException
+
 # Création des tables dans la base de données au démarrage
 models.Base.metadata.create_all(bind=engine)
 
@@ -14,6 +17,51 @@ app = FastAPI(
     title="Sephora API (v3 Resilience)",
     description="Gestion d'inventaire avec mécanismes de résilience (Retry, Timeout, Fallback)"
 )
+
+
+# Service externe simulé
+async def call_external_stock_service(product_id: int):
+    """
+    Simule un service externe de stock :
+    parfois lent / parfois indisponible
+    """
+    await asyncio.sleep(3)  # volontairement lent
+
+    return {
+        "product_id": product_id,
+        "stock": 12,
+        "status": "success"
+    }
+    
+    
+async def get_stock_with_timeout_and_fallback(product_id: int):
+    """
+    Vérifie le stock avec Timeout + Fallback
+    """
+    try:
+        return await asyncio.wait_for(
+            call_external_stock_service(product_id),
+            timeout=2.0  # plus court que sleep(3)
+        )
+
+    except asyncio.TimeoutError:
+        print("🛑 TIMEOUT : service stock trop lent")
+
+        # FALLBACK : on évite de bloquer la boutique
+        return {
+            "product_id": product_id,
+            "stock": 0,
+            "status": "fallback_timeout"
+        }
+
+    except Exception as e:
+        print(f"🛑 ERREUR : {e}")
+
+        return {
+            "product_id": product_id,
+            "stock": 0,
+            "status": "fallback_error"
+        }
 
 # --- SERVICES RÉSILIENTS ---
 
@@ -60,6 +108,22 @@ async def check_loyalty(user_id: int):
 @app.get("/products", response_model=List[models.Product], tags=["Catalogue"])
 def get_products(db: Session = Depends(get_db)):
     """Lit tous les produits depuis la table SQL."""
+
+    # Génération du nombre aléatoire
+    random_value = random.random()
+
+    # Affichage pour debug / démonstration
+    print(f"🎲 Valeur aléatoire générée = {random_value}")
+
+    # Simulation d'un échec aléatoire
+    if random_value < 0.7:  # 70% de chance d'échec
+        print("❌ Simulation d'une panne API")
+        raise HTTPException(
+            status_code=500,
+            detail="Erreur temporaire simulée"
+        )
+
+    print("✅ API OK")
     return db.query(models.ProductDB).all()
 
 # --- RÉCUPÉRER UN PRODUIT ---
@@ -107,3 +171,15 @@ def delete_product(product_id: int, db: Session = Depends(get_db)):
     db.delete(db_product)
     db.commit()
     return None
+
+
+# Nouveau endpoint
+
+@app.get("/product-stock/{product_id}", tags=["Résilience"])
+async def check_product_stock(product_id: int):
+    """
+    Démonstration Fallback :
+    vérification du stock produit
+    """
+    data = await get_stock_with_timeout_and_fallback(product_id)
+    return data

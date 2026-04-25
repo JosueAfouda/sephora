@@ -8,7 +8,7 @@ print("--- TEST DU TIMEOUT ---")
 try:
     # On fixe un timeout très court (0.5 seconde) pour forcer le test
     # Si le serveur met plus de 0.5s, une exception est levée
-    response = requests.get(URL, timeout=0.5)
+    response = requests.get(URL, timeout=0.5) # changer après à 0.001
     print(f"Succès ! Produit trouvé : {response.json()['name']}")
 
 except requests.exceptions.Timeout:

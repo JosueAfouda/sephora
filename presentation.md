@@ -165,19 +165,145 @@ except Exception:
 ## 8. Guide de Démonstration (Paramètres à varier)
 
 ### A. Démonstration du Timeout
-Modifier `requests.get(..., timeout=X)` (Client) ou `asyncio.wait_for(..., timeout=X)` (Serveur).
-*   **Client pressé vs Serveur Patient :** Montrez que si le client coupe avant le serveur, il ne reçoit pas le Fallback.
+
+
+Pour démontrer le Timeout, remplacer 0.5 par 0.001 au niveau du Client (fichier client_timeout.py). ça veut dire que le Client ne veut pas attendre plus de 0.001s pour avoir la réponse fournie par l'API. Donc étant donné pour la requète de récupération du produit 1 ("http://127.0.0.1:8000/products/1"), ça a fait plus de 0.001s (en tout cas dans ma machine qui joue le rôle de serveur), alors une exception est levée et le message "❌ Erreur : Le serveur est trop lent. On arrête d'attendre." va s'afficher.
+
+Le Timeout (délai d'attente) qui est spécifié au niveau de l'API en elle-même n'est pas fait au hasard. Cela est déterminé par les Tests  lors du développement de l'API. Et dans la vie réelle, cela peut être aussi dû à un pricing d'un Service payant. 
+
+Exemple :
+
+Supposons que l'Application (API) propose un service payant de traitement de vidéos YouTube.
+
+Cela veut dire que l'API est déployée dans un serveur qui a la capacité de traiter les vidéos des utilisateurs et de manière rapide. Cela a un côut qui est souvent facturé dans le Cloud (machine virtuelles au niveau de AWS, Microsoft Azure ou Google Cloud Platform). Donc il faut que ce service soit rentable donc permettre de payer la location du serveur et dégager un bénéfice.
+Par exemple, le développeur peut mettre en place ce pricing : 500MB à 5€, 1GB à 7€ et 10GB à 60€. Cela voudrait dire que lors du développement des tests ont été faits sur des vidéos de différentes tailles afin de déterminer leur durée respective de traitement. Et cette durée de traitement est directement liée au Timeout qui sera défini dynamiquement pour chaque utilisateur selon l'abonnement auquel il a souscrit.
+Supposons que pour traiter une vidéo de 1GB, l'app prend 3 secondes. Cela veut dire que le Timeout pour ce type de vidéo (1GB) peut-ètre défini à 4s. Donc si l'utilisateur qui a payé un abonnement lui permettant d'uploader uuniquement une vidéo d'au plus 1GB, tente d'uploader une vidéo de 10GB le timeout sera dépassé et une message d'erreur lui sera fourni disant par exemple : "Votre fichier dépasse la taille autorisée par votre abonnement. pour continuer, veuillez souscrire à un abonnement de 10GB minimum."
+
+
+**Exemple d'exxplication pédagigique relative à une boutique en ligne**
+
+Dans une boutique en ligne, il ne faut jamais bloquer un achat à cause d’un service externe lent.
+
+Par exemple, si la vérification des points de fidélité prend trop de temps, le client risque d’abandonner son panier.
+
+Le Timeout permet de fixer une limite d’attente, par exemple 2 secondes.
+
+Si le service ne répond pas à temps, l’API arrête l’attente et applique une solution de secours appelée Fallback.
+
+Ainsi, le paiement continue normalement, ce qui améliore l’expérience utilisateur et protège le chiffre d’affaires.
+
+
+Client (Mobile) ----> l'App (Temu) [l'API (panier)   --->  API (Fidelisation CLient)]
+
+
 
 ### B. Démonstration du Retry
-Modifier `@resilience.retry_async(max_retries=X, delay=Y)` dans `main.py`.
-*   **Max Retries (Tentatives) :** Passez à `max_retries=10`. Si le service simule une panne, montrez dans les logs que le serveur s'acharne jusqu'à réussir.
-*   **Delay (Patience) :** Augmentez le délai à `delay=5.0`. Montrez que l'API devient très lente car elle attend longtemps entre chaque essai.
-*   **Simulation de Panne :** Dans `resilience.py`, changez `if chance < 0.6` par `if True`. Le service échouera TOUJOURS. Montrez que même après tous les réessais, le système finit par basculer sur le Fallback.
+
+
+**Partie du Code à mettre dans main.py** partie récupérer tous les produits :
+
+```python
+# --- RÉCUPÉRER TOUS LES PRODUITS ---
+@app.get("/products", response_model=List[models.Product], tags=["Catalogue"])
+def get_products(db: Session = Depends(get_db)):
+    """Lit tous les produits depuis la table SQL."""
+
+    # Génération du nombre aléatoire
+    random_value = random.random()
+
+    # Affichage pour debug / démonstration
+    print(f"🎲 Valeur aléatoire générée = {random_value}")
+
+    # Simulation d'un échec aléatoire
+    if random_value < 0.7:  # 70% de chance d'échec
+        print("❌ Simulation d'une panne API")
+        raise HTTPException(
+            status_code=500,
+            detail="Erreur temporaire simulée"
+        )
+
+    print("✅ API OK")
+    return db.query(models.ProductDB).all()
+```
+
+**Au niveau du Client pour démontrer le retry (script client_retry.py), mettre ce code :***
+
+```python
+import requests
+import time
+
+URL = "http://127.0.0.1:8000/products"
+MAX_TENTATIVES = 5
+
+print("--- TEST DU RETRY ---")
+
+for tentative in range(1, MAX_TENTATIVES + 1):
+    try:
+        print(f"Tentative {tentative}...")
+
+        # appel API
+        response = requests.get(URL, timeout=2)
+
+        # transforme HTTP 500 en exception
+        response.raise_for_status()
+
+        print("✅ Connexion réussie au catalogue !")
+        print("Réponse :", response.json())
+
+        break
+
+    except requests.exceptions.RequestException as e:
+        print(f"⚠️ Erreur détectée : {e}")
+
+        if tentative < MAX_TENTATIVES:
+            print("⏳ On attend 2 secondes avant de réessayer...")
+            time.sleep(2)
+        else:
+            print("❌ Échec définitif après 3 essais.")
+```
+
+Veuillex d'abord lancer l'API dans un terminal : uvicorn main:app --reload
+
+
+Dans un autre terminal, exécutez : python client_retry.py
+
+Cela va simuler les tentatives au niveau du Client.
+
+Allez regarder le terminal de l'API et voir les nonmbres aléatoires qui sont générés.
+
+**Explication** :
+
+La panne qui est simulée au niveau de l'API (fichier main.py, partie récupérer tous les produits) est relative à un processus aléatoire. En fait si le nomnbre aléatoire généré est < 0.7 alors l'API est en panne et sinon l'API fonctionne bien donc le client a sa réponse. 
+
+Au cas où il y a une panne (nombre aléatoire < 0.7), le Client passe à une autre tentative.
+
+
 
 ### C. Démonstration du Fallback
-Modifier le bloc `except` dans `main.py`.
-*   **Changement de stratégie :** Au lieu de renvoyer `0 points`, renvoyez une liste de messages promotionnels ou des données "statiques" (ex: "Connectez-vous plus tard pour voir vos points").
-*   **Expérience Utilisateur :** Comparez l'affichage d'une page d'erreur `500` (sans fallback) avec une page qui fonctionne mais affiche "Service de fidélité en maintenance" (avec fallback). Montrez que le code HTTP reste `200 OK`.
+
+Le Fallback est un composant de la résilience d'un système qui permet de passer à un plan B.
+
+Exemple : 
+
+python client_fallback.py
+
+Ici, j’ai simulé un service externe de gestion de stock produit volontairement trop lent.
+
+Mon API attend au maximum 2 secondes grâce au Timeout.
+
+Comme le service met plus de temps à répondre, le Timeout se déclenche.
+
+Au lieu de renvoyer une erreur au client, l’API applique un mécanisme de Fallback.
+
+Elle renvoie alors une valeur par défaut : stock = 0.
+
+Message envoyé au Client : 
+
+📦 Affichage du plan B : stock inconnu
+Stock affiché : 0 unité(s)
+
+Cela permet de ne pas bloquer la consultation du produit et d’assurer une bonne expérience utilisateur.
+
 
 ---
 
@@ -186,6 +312,38 @@ Modifier le bloc `except` dans `main.py`.
 La résilience ne consiste pas à éviter les erreurs, mais à les **gérer avec élégance**. 
 *   Le **Timeout** protège vos ressources.
 *   Le **Retry** corrige les erreurs éphémères.
-*   Le **Fallback** sauve l'expérience utilisateur.
+*   Le **Fallback** sauve l'expérience utilisateur en proposant un plan B.
 
-**Vers la production :** Pour des systèmes encore plus gros, on utiliserait un **Circuit Breaker** (Disjoncteur), qui arrête d'appeler un service s'il détecte qu'il est "mort" depuis longtemps, évitant ainsi de gaspiller de l'énergie inutilement.
+
+
+
+
+
+Fichier audio -------> Application (IA) -------> Compte rendu prêt à envoyer par mail
+
+Fichier audio -------> TRanscription (petite text defaut)------> Resumé (200 mots) ------> Traduction -------> Compte rendu prêt à envoyer par mail
+
+
+CV (par defaut CV managment) en PDF ----------> Les offres d'emploi qui match avec ton CV
+
+Tentative 1 :
+random.random() : 0.1
+0.1 < 0.7 donc erreur 
+
+Tentative 2 :
+random.random() : 0.5
+0.1 < 0.7 donc erreur 
+
+
+Tentative 2 :
+random.random() : 1
+1 > 0.7 donc succès
+
+
+0.55555556325
+
+
+
+
+
+n = f(1 +0.5*55)
